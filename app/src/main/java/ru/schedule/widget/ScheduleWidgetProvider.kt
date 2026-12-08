@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
+import kotlin.concurrent.thread
 
 class ScheduleWidgetProvider : AppWidgetProvider() {
 
@@ -173,7 +174,15 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
-            ACTION_REFRESH,
+            ACTION_REFRESH -> {
+                updateAllWidgets(context)
+                val appContext = context.applicationContext
+                thread {
+                    if (ScheduleRepository(appContext).syncFromBotCloud(forceApply = true)) {
+                        updateAllWidgets(appContext)
+                    }
+                }
+            }
             ACTION_TICK,
             AppWidgetManager.ACTION_APPWIDGET_UPDATE -> {
                 updateAllWidgets(context)
