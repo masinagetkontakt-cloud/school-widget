@@ -3,6 +3,9 @@ package ru.schedule.widget
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
@@ -75,6 +78,7 @@ class ScheduleRepository(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "school_schedule_prefs"
+        private const val DEFAULT_WORKER_URL = "https://school-schedule-ai.masinagetkontakt.workers.dev"
         private const val KEY_TODAY_DATE = "today_date"
         private const val KEY_TODAY_LESSONS = "today_lessons"
         private const val KEY_TOMORROW_LESSONS = "tomorrow_lessons"
@@ -84,6 +88,7 @@ class ScheduleRepository(context: Context) {
         private const val KEY_WIDGET_THEME = "widget_theme"
         private const val KEY_WORKER_URL = "worker_url"
         private const val KEY_CLASS_NAME = "class_name"
+        private const val KEY_LAST_CLOUD_SYNC = "last_cloud_sync_ts"
         private const val KEY_INITIALIZED = "initialized_v1"
     }
 
@@ -153,6 +158,82 @@ class ScheduleRepository(context: Context) {
         return true
     }
 
+    /**
+     * Fetches latest parsed schedule from Telegram bot cloud storage.
+     * Returns true if new data was applied.
+     */
+    fun syncFromBotCloud(forceApply: Boolean = false): Boolean {
+        val baseUrl = getWorkerUrl().trimEnd('/')
+        if (baseUrl.isBlank()) return false
+
+        return try {
+            val encodedClass = URLEncoder.encode(getClassName(), "UTF-8")
+            val url = URL("$baseUrl/latest?class=$encodedClass")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            if (conn.responseCode !in 200..299) return false
+
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(text)
+            if (json.optBoolean("empty", false)) return false
+
+            val updatedAt = json.optLong("updatedAt", 0L)
+            val lastApplied = prefs.getLong(KEY_LAST_CLOUD_SYNC, 0L)
+            if (!forceApply && updatedAt > 0L && updatedAt <= lastApplied) {
+                return false
+            }
+
+            val newLessons = MutableList(BellSchedule.slots.size) { LessonEntry() }
+            val arr = json.optJSONArray("lessons") ?: return false
+            var hasAny = false
+
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val slotIdx = obj.optInt("number", i + 1) - 1
+                if (slotIdx in newLessons.indices) {
+                    val rawSubj = obj.optString("subject", "").trim()
+                    val rawRoom = obj.optString("room", "").trim()
+                    if (rawSubj.isNotEmpty()) {
+                        hasAny = true
+                        val matched = SubjectCatalog.subjects.firstOrNull {
+                            it.name.equals(rawSubj, ignoreCase = true)
+                        }
+                        val finalSubj = matched?.name ?: rawSubj
+                        val finalRoom = rawRoom.ifEmpty { matched?.defaultRoom ?: "" }
+                        newLessons[slotIdx] = LessonEntry(finalSubj, finalRoom)
+                    }
+                }
+            }
+
+            if (!hasAny) return false
+
+            saveTomorrowLessons(newLessons)
+
+            val canteenStr = json.optString("canteenTime", "").trim()
+            val match = Regex("""(\d{1,2}):(\d{2})""").find(canteenStr)
+            if (match != null) {
+                val h = match.groupValues[1].toIntOrNull() ?: 13
+                val m = match.groupValues[2].toIntOrNull() ?: 30
+                val canteen = when {
+                    h == 13 && m == 30 -> CanteenSetting(CanteenMode.USUAL, 13, 30)
+                    h == 12 && m == 45 -> CanteenSetting(CanteenMode.EARLY_1245, 12, 45)
+                    else -> CanteenSetting(CanteenMode.CUSTOM, h, m)
+                }
+                saveTomorrowCanteen(canteen)
+            }
+
+            if (updatedAt > 0L) {
+                prefs.edit().putLong(KEY_LAST_CLOUD_SYNC, updatedAt).apply()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun getTodayLessons(): List<LessonEntry> {
         checkAndRolloverIfNeeded()
         return getTodayLessonsRaw()
@@ -220,7 +301,8 @@ class ScheduleRepository(context: Context) {
     }
 
     fun getWorkerUrl(): String {
-        return prefs.getString(KEY_WORKER_URL, "") ?: ""
+        val saved = prefs.getString(KEY_WORKER_URL, null)
+        return if (saved.isNullOrBlank()) DEFAULT_WORKER_URL else saved
     }
 
     fun setWorkerUrl(url: String) {
