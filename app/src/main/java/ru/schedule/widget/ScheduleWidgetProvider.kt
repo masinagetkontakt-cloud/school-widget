@@ -1,0 +1,154 @@
+package ru.schedule.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+
+class ScheduleWidgetProvider : AppWidgetProvider() {
+
+    companion object {
+        const val ACTION_REFRESH = "ru.schedule.widget.ACTION_REFRESH"
+        const val ACTION_TICK = "ru.schedule.widget.ACTION_TICK"
+
+        fun updateAllWidgets(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, ScheduleWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isEmpty()) return
+
+            val repo = ScheduleRepository(context)
+            val today = repo.getTodayLessons()
+            val tomorrow = repo.getTomorrowLessons()
+            val mode = repo.getDisplayMode()
+            val state = ScheduleCalculator.compute(today, tomorrow, mode)
+
+            for (appWidgetId in ids) {
+                val views = buildRemoteViews(context, state)
+                manager.updateAppWidget(appWidgetId, views)
+            }
+
+            WidgetAlarmScheduler.scheduleNextTick(context, state.isLiveActiveWindow)
+        }
+
+        private fun buildRemoteViews(context: Context, state: WidgetUiState): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_schedule)
+
+            // Left block
+            views.setTextViewText(R.id.tv_widget_header, state.headerLabel)
+            views.setTextViewText(R.id.tv_widget_emoji, state.emoji)
+            views.setTextViewText(R.id.tv_widget_subject, state.subjectTitle)
+            views.setTextViewText(R.id.tv_widget_time, state.timeRangeText)
+            views.setTextViewText(R.id.tv_widget_subtitle, state.subtitleText)
+
+            if (state.roomText.isNotBlank()) {
+                views.setTextViewText(R.id.tv_widget_room, state.roomText)
+                views.setViewVisibility(R.id.tv_widget_room, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.tv_widget_room, View.GONE)
+            }
+
+            // Progress dots (up to 9)
+            val dotIds = intArrayOf(
+                R.id.dot_0, R.id.dot_1, R.id.dot_2,
+                R.id.dot_3, R.id.dot_4, R.id.dot_5,
+                R.id.dot_6, R.id.dot_7, R.id.dot_8
+            )
+            for (i in dotIds.indices) {
+                if (i < state.totalDots) {
+                    views.setViewVisibility(dotIds[i], View.VISIBLE)
+                    val resId = when {
+                        state.activeDotIndex >= state.totalDots -> R.drawable.widget_dot_active
+                        i == state.activeDotIndex -> R.drawable.widget_dot_active
+                        i < state.activeDotIndex -> R.drawable.widget_dot_done
+                        else -> R.drawable.widget_dot_inactive
+                    }
+                    views.setImageViewResource(dotIds[i], resId)
+                } else {
+                    views.setViewVisibility(dotIds[i], View.GONE)
+                }
+            }
+
+            // Right panel ("ДАЛЬШЕ")
+            val containerIds = intArrayOf(R.id.next_item_0, R.id.next_item_1, R.id.next_item_2)
+            val titleIds = intArrayOf(R.id.tv_next_title_0, R.id.tv_next_title_1, R.id.tv_next_title_2)
+            val metaIds = intArrayOf(R.id.tv_next_meta_0, R.id.tv_next_meta_1, R.id.tv_next_meta_2)
+
+            if (state.upcomingItems.isEmpty()) {
+                for (id in containerIds) views.setViewVisibility(id, View.GONE)
+                views.setViewVisibility(R.id.tv_next_empty, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.tv_next_empty, View.GONE)
+                for (i in containerIds.indices) {
+                    val item = state.upcomingItems.getOrNull(i)
+                    if (item != null) {
+                        views.setViewVisibility(containerIds[i], View.VISIBLE)
+                        views.setTextViewText(titleIds[i], "${item.emoji} ${item.shortName}")
+                        views.setTextViewText(metaIds[i], item.timeAndRoom)
+                    } else {
+                        views.setViewVisibility(containerIds[i], View.GONE)
+                    }
+                }
+            }
+
+            // Tap on widget -> open editor app
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val openAppPending = PendingIntent.getActivity(
+                context,
+                1001,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
+
+            // Tap on refresh icon -> force update right away
+            val refreshIntent = Intent(context, ScheduleWidgetProvider::class.java).apply {
+                action = ACTION_REFRESH
+            }
+            val refreshPending = PendingIntent.getBroadcast(
+                context,
+                1002,
+                refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPending)
+
+            return views
+        }
+    }
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        updateAllWidgets(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        when (intent.action) {
+            ACTION_REFRESH,
+            ACTION_TICK,
+            AppWidgetManager.ACTION_APPWIDGET_UPDATE -> {
+                updateAllWidgets(context)
+            }
+        }
+    }
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        updateAllWidgets(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetAlarmScheduler.cancel(context)
+    }
+}
