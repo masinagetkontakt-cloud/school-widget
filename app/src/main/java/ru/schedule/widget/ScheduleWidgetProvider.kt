@@ -177,15 +177,34 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             ACTION_REFRESH -> {
                 updateAllWidgets(context)
                 val appContext = context.applicationContext
+                val pendingResult = goAsync()
                 thread {
-                    if (ScheduleRepository(appContext).syncFromBotCloud(forceApply = true)) {
-                        updateAllWidgets(appContext)
+                    try {
+                        if (ScheduleRepository(appContext).syncFromBotCloud(forceApply = true)) {
+                            updateAllWidgets(appContext)
+                        }
+                    } finally {
+                        pendingResult.finish()
                     }
                 }
             }
             ACTION_TICK,
             AppWidgetManager.ACTION_APPWIDGET_UPDATE -> {
                 updateAllWidgets(context)
+                val appContext = context.applicationContext
+                val repo = ScheduleRepository(appContext)
+                if (repo.shouldAutoPollCloud()) {
+                    val pendingResult = goAsync()
+                    thread {
+                        try {
+                            if (repo.syncFromBotCloud(forceApply = false)) {
+                                updateAllWidgets(appContext)
+                            }
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
             }
         }
     }
