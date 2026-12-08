@@ -1,10 +1,13 @@
 package ru.schedule.widget
 
 import android.app.AlarmManager
+import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +15,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -44,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toggleWidgetMode: MaterialButtonToggleGroup
     private lateinit var btnTransfer: MaterialButton
     private lateinit var lessonsContainer: LinearLayout
+    private lateinit var tvCanteenStatus: TextView
 
     private val rowHolders = mutableListOf<RowHolder>()
 
@@ -93,6 +98,43 @@ class MainActivity : AppCompatActivity() {
     private fun buildLessonRows() {
         lessonsContainer.removeAllViews()
         rowHolders.clear()
+
+        // Canteen selector bar right above lesson rows
+        val canteenCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(36, 26, 36, 26)
+            background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
+                cornerRadius = 36f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = 20
+            }
+            setOnClickListener {
+                showCanteenPickerDialog()
+            }
+        }
+
+        val tvCanteenTitle = TextView(this).apply {
+            text = "🍽️ Столовая"
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        tvCanteenStatus = TextView(this).apply {
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+        }
+
+        canteenCard.addView(tvCanteenTitle)
+        canteenCard.addView(tvCanteenStatus)
+        lessonsContainer.addView(canteenCard)
 
         val inflater = LayoutInflater.from(this)
         for ((index, slot) in BellSchedule.slots.withIndex()) {
@@ -213,7 +255,69 @@ class MainActivity : AppCompatActivity() {
             repo.getTodayLessons()
         }
         currentLessons = loaded.toMutableList()
+        updateCanteenBar()
         bindAllRows()
+    }
+
+    private fun updateCanteenBar() {
+        val setting = if (editingTomorrow) repo.getTomorrowCanteen() else repo.getTodayCanteen()
+        tvCanteenStatus.text = "${setting.formatLabel()} ▾"
+    }
+
+    private fun showCanteenPickerDialog() {
+        val current = if (editingTomorrow) repo.getTomorrowCanteen() else repo.getTodayCanteen()
+        val options = arrayOf(
+            "🍽️ Как обычно (13:30)",
+            "🥪 В 12:45",
+            "🕒 Своё время...",
+            "🚫 Без столовой"
+        )
+        val checkedIdx = when (current.mode) {
+            CanteenMode.USUAL -> 0
+            CanteenMode.EARLY_1245 -> 1
+            CanteenMode.CUSTOM -> 2
+            CanteenMode.NONE -> 3
+        }
+        val dayLabel = if (editingTomorrow) "Завтра" else "Сегодня"
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Столовая на «$dayLabel»")
+            .setSingleChoiceItems(options, checkedIdx) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> saveCanteenForCurrentTab(CanteenSetting(CanteenMode.USUAL, 13, 30))
+                    1 -> saveCanteenForCurrentTab(CanteenSetting(CanteenMode.EARLY_1245, 12, 45))
+                    2 -> {
+                        val initH = if (current.mode == CanteenMode.CUSTOM) current.customHour else 13
+                        val initM = if (current.mode == CanteenMode.CUSTOM) current.customMinute else 30
+                        TimePickerDialog(
+                            this,
+                            { _, hourOfDay, minute ->
+                                saveCanteenForCurrentTab(
+                                    CanteenSetting(CanteenMode.CUSTOM, hourOfDay, minute)
+                                )
+                            },
+                            initH,
+                            initM,
+                            true
+                        ).show()
+                    }
+                    3 -> saveCanteenForCurrentTab(CanteenSetting(CanteenMode.NONE))
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun saveCanteenForCurrentTab(setting: CanteenSetting) {
+        if (editingTomorrow) {
+            repo.saveTomorrowCanteen(setting)
+        } else {
+            repo.saveTodayCanteen(setting)
+        }
+        updateCanteenBar()
+        ScheduleWidgetProvider.updateAllWidgets(this)
+        Toast.makeText(this, "Столовая: ${setting.formatLabel()}", Toast.LENGTH_SHORT).show()
     }
 
     private fun bindAllRows() {
@@ -266,7 +370,7 @@ class MainActivity : AppCompatActivity() {
             text = "${slot.number}-й урок (${slot.rangeFormatted()})"
             textSize = 18f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
             setPadding(8, 0, 8, 24)
         }
         container.addView(title)
@@ -376,7 +480,7 @@ class MainActivity : AppCompatActivity() {
                 "4. Физра"
             ).joinToString("\n")
             minLines = 7
-            gravity = android.view.Gravity.TOP
+            gravity = Gravity.TOP
             setPadding(48, 32, 48, 32)
         }
         val dayName = if (editingTomorrow) "Завтра" else "Сегодня"
@@ -400,6 +504,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showToolsMenu() {
         val options = arrayOf(
+            "🍽️ Время столовой",
             "🎨 Цвет и фон виджета",
             "📌 Добавить виджет на рабочий стол",
             "🔔 Посмотреть расписание звонков",
@@ -412,12 +517,13 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Настройки и инструменты")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showThemePickerDialog()
-                    1 -> requestPinWidget()
-                    2 -> showBellScheduleDialog()
-                    3 -> requestIgnoreBatteryOptimization()
-                    4 -> openExactAlarmSettings()
-                    5 -> {
+                    0 -> showCanteenPickerDialog()
+                    1 -> showThemePickerDialog()
+                    2 -> requestPinWidget()
+                    3 -> showBellScheduleDialog()
+                    4 -> requestIgnoreBatteryOptimization()
+                    5 -> openExactAlarmSettings()
+                    6 -> {
                         ScheduleWidgetProvider.updateAllWidgets(this)
                         Toast.makeText(this, "Виджет обновлён", Toast.LENGTH_SHORT).show()
                     }
