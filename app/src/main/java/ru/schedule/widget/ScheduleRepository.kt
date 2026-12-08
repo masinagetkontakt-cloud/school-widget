@@ -89,7 +89,10 @@ class ScheduleRepository(context: Context) {
         private const val KEY_WORKER_URL = "worker_url"
         private const val KEY_CLASS_NAME = "class_name"
         private const val KEY_LAST_CLOUD_SYNC = "last_cloud_sync_ts"
+        private const val KEY_LAST_POLL_ATTEMPT = "last_poll_attempt_ts"
         private const val KEY_INITIALIZED = "initialized_v1"
+
+        private const val POLL_INTERVAL_MS = 10 * 60 * 1000L // 10 минут
     }
 
     init {
@@ -159,12 +162,25 @@ class ScheduleRepository(context: Context) {
     }
 
     /**
-     * Fetches latest parsed schedule from Telegram bot cloud storage.
-     * Returns true if new data was applied.
+     * Разрешает фоновый опрос бота только днём (07:00 - 23:00) и не чаще раза в 10 минут.
      */
+    fun shouldAutoPollCloud(): Boolean {
+        val nowHour = LocalTime.now().hour
+        if (nowHour < 7 || nowHour >= 23) return false
+
+        val nowMs = System.currentTimeMillis()
+        val lastAttempt = prefs.getLong(KEY_LAST_POLL_ATTEMPT, 0L)
+        if (nowMs - lastAttempt < POLL_INTERVAL_MS) return false
+
+        prefs.edit().putLong(KEY_LAST_POLL_ATTEMPT, nowMs).apply()
+        return true
+    }
+
     fun syncFromBotCloud(forceApply: Boolean = false): Boolean {
         val baseUrl = getWorkerUrl().trimEnd('/')
         if (baseUrl.isBlank()) return false
+
+        prefs.edit().putLong(KEY_LAST_POLL_ATTEMPT, System.currentTimeMillis()).apply()
 
         return try {
             val encodedClass = URLEncoder.encode(getClassName(), "UTF-8")
