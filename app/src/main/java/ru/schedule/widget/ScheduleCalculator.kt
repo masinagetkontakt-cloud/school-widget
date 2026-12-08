@@ -19,6 +19,7 @@ data class WidgetUiState(
     val timeRangeText: String,
     val subtitleText: String,
     val roomText: String,
+    val canteenBannerText: String,
     val totalDots: Int,
     val activeDotIndex: Int,
     val upcomingItems: List<UpcomingItem>,
@@ -65,20 +66,25 @@ object ScheduleCalculator {
         val tomorrowEvents = buildEvents(tomorrowLessons, tomorrowCanteen)
 
         return when (mode) {
-            DisplayMode.TODAY -> computeTodayState(todayEvents, now)
-            DisplayMode.TOMORROW -> computeTomorrowState(tomorrowEvents)
+            DisplayMode.TODAY -> computeTodayState(todayEvents, todayCanteen, now)
+            DisplayMode.TOMORROW -> computeTomorrowState(tomorrowEvents, tomorrowCanteen)
             DisplayMode.AUTO -> {
                 if (todayEvents.isNotEmpty() && now.isBefore(todayEvents.last().end)) {
-                    computeTodayState(todayEvents, now)
+                    computeTodayState(todayEvents, todayCanteen, now)
                 } else if (tomorrowEvents.isNotEmpty()) {
-                    computeTomorrowState(tomorrowEvents)
+                    computeTomorrowState(tomorrowEvents, tomorrowCanteen)
                 } else if (todayEvents.isNotEmpty()) {
-                    computeTodayState(todayEvents, now)
+                    computeTodayState(todayEvents, todayCanteen, now)
                 } else {
-                    emptyState()
+                    emptyState(todayCanteen)
                 }
             }
         }
+    }
+
+    private fun formatCanteenBanner(canteen: CanteenSetting): String {
+        val time = canteen.resolveTime() ?: return ""
+        return "🍽️ Столовая в ${time.format(timeFormatter)}"
     }
 
     private fun buildEvents(
@@ -86,12 +92,10 @@ object ScheduleCalculator {
         canteen: CanteenSetting
     ): List<TimelineEvent> {
         val events = mutableListOf<TimelineEvent>()
-        var hasAnyLesson = false
 
         for (i in BellSchedule.slots.indices) {
             val entry = lessons.getOrNull(i) ?: continue
             if (entry.isEmpty) continue
-            hasAnyLesson = true
 
             val slot = BellSchedule.slots[i]
             val (start, end) = parseSlotRange(slot.rangeFormatted(), i)
@@ -109,8 +113,8 @@ object ScheduleCalculator {
             )
         }
 
-        val canteenStart = if (hasAnyLesson) canteen.resolveTime() else null
-        if (canteenStart != null) {
+        val canteenStart = canteen.resolveTime()
+        if (canteenStart != null && events.isNotEmpty()) {
             val canteenEnd = canteenStart.plusMinutes(15)
             events.add(
                 TimelineEvent(
@@ -142,13 +146,17 @@ object ScheduleCalculator {
         return fallbackStart to fallbackStart.plusMinutes(40)
     }
 
-    private fun computeTodayState(events: List<TimelineEvent>, now: LocalTime): WidgetUiState {
-        if (events.isEmpty()) return emptyState()
+    private fun computeTodayState(
+        events: List<TimelineEvent>,
+        canteen: CanteenSetting,
+        now: LocalTime
+    ): WidgetUiState {
+        if (events.isEmpty()) return emptyState(canteen)
 
         val lessonEvents = events.filter { it.isLesson }
         val totalDots = lessonEvents.size.coerceAtMost(9)
+        val banner = formatCanteenBanner(canteen)
 
-        // 1. Currently inside an event (lesson or canteen)
         val activeIdx = events.indexOfFirst { !now.isBefore(it.start) && now.isBefore(it.end) }
         if (activeIdx >= 0) {
             val current = events[activeIdx]
@@ -164,6 +172,7 @@ object ScheduleCalculator {
                 timeRangeText = formatRange(current.start, current.end),
                 subtitleText = "Осталось ${formatDuration(minsLeft)}",
                 roomText = current.roomFormatted,
+                canteenBannerText = if (current.isLesson) banner else "",
                 totalDots = totalDots,
                 activeDotIndex = activeDot,
                 upcomingItems = events.drop(activeIdx + 1).take(3).map { it.toUpcomingItem() },
@@ -171,7 +180,6 @@ object ScheduleCalculator {
             )
         }
 
-        // 2. Before next upcoming event (before school or on a break)
         val nextIdx = events.indexOfFirst { now.isBefore(it.start) }
         if (nextIdx >= 0) {
             val next = events[nextIdx]
@@ -191,6 +199,7 @@ object ScheduleCalculator {
                 timeRangeText = formatRange(next.start, next.end),
                 subtitleText = "Через ${formatDuration(minsUntil)}",
                 roomText = next.roomFormatted,
+                canteenBannerText = if (next.isLesson) banner else "",
                 totalDots = totalDots,
                 activeDotIndex = activeDot,
                 upcomingItems = events.drop(nextIdx + 1).take(3).map { it.toUpcomingItem() },
@@ -198,7 +207,6 @@ object ScheduleCalculator {
             )
         }
 
-        // 3. All events for today finished
         return WidgetUiState(
             headerLabel = "НА СЕГОДНЯ ВСЁ",
             emoji = "🎉",
@@ -206,6 +214,7 @@ object ScheduleCalculator {
             timeRangeText = "Отдых",
             subtitleText = "Заполни расписание на завтра",
             roomText = "",
+            canteenBannerText = "",
             totalDots = totalDots,
             activeDotIndex = totalDots,
             upcomingItems = emptyList(),
@@ -213,8 +222,11 @@ object ScheduleCalculator {
         )
     }
 
-    private fun computeTomorrowState(events: List<TimelineEvent>): WidgetUiState {
-        if (events.isEmpty()) return emptyState()
+    private fun computeTomorrowState(
+        events: List<TimelineEvent>,
+        canteen: CanteenSetting
+    ): WidgetUiState {
+        if (events.isEmpty()) return emptyState(canteen)
         val first = events.first()
         val totalDots = events.count { it.isLesson }.coerceAtMost(9)
 
@@ -225,6 +237,7 @@ object ScheduleCalculator {
             timeRangeText = formatRange(first.start, first.end),
             subtitleText = "Начало в ${first.start.format(timeFormatter)}",
             roomText = first.roomFormatted,
+            canteenBannerText = formatCanteenBanner(canteen),
             totalDots = totalDots,
             activeDotIndex = 0,
             upcomingItems = events.drop(1).take(3).map { it.toUpcomingItem() },
@@ -232,7 +245,7 @@ object ScheduleCalculator {
         )
     }
 
-    private fun emptyState(): WidgetUiState {
+    private fun emptyState(canteen: CanteenSetting): WidgetUiState {
         return WidgetUiState(
             headerLabel = "РАСПИСАНИЕ",
             emoji = "📅",
@@ -240,6 +253,7 @@ object ScheduleCalculator {
             timeRangeText = "Свободно",
             subtitleText = "Нажми, чтобы заполнить",
             roomText = "",
+            canteenBannerText = formatCanteenBanner(canteen),
             totalDots = 0,
             activeDotIndex = 0,
             upcomingItems = emptyList(),
