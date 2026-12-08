@@ -4,7 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 data class LessonEntry(
     val subject: String = "",
@@ -28,6 +30,45 @@ enum class WidgetTheme(val title: String) {
     VIOLET("🟣 Глубокий индиго")
 }
 
+enum class CanteenMode {
+    USUAL,
+    EARLY_1245,
+    CUSTOM,
+    NONE
+}
+
+data class CanteenSetting(
+    val mode: CanteenMode = CanteenMode.USUAL,
+    val customHour: Int = 13,
+    val customMinute: Int = 30
+) {
+    fun resolveTime(): LocalTime? {
+        return when (mode) {
+            CanteenMode.USUAL -> LocalTime.of(13, 30)
+            CanteenMode.EARLY_1245 -> LocalTime.of(12, 45)
+            CanteenMode.CUSTOM -> LocalTime.of(
+                customHour.coerceIn(0, 23),
+                customMinute.coerceIn(0, 59)
+            )
+            CanteenMode.NONE -> null
+        }
+    }
+
+    fun formatLabel(): String {
+        return when (mode) {
+            CanteenMode.USUAL -> "13:30 (как обычно)"
+            CanteenMode.EARLY_1245 -> "12:45"
+            CanteenMode.CUSTOM -> String.format(
+                Locale.US,
+                "%02d:%02d (своё время)",
+                customHour.coerceIn(0, 23),
+                customMinute.coerceIn(0, 59)
+            )
+            CanteenMode.NONE -> "Без столовой"
+        }
+    }
+}
+
 class ScheduleRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -37,6 +78,8 @@ class ScheduleRepository(context: Context) {
         private const val KEY_TODAY_DATE = "today_date"
         private const val KEY_TODAY_LESSONS = "today_lessons"
         private const val KEY_TOMORROW_LESSONS = "tomorrow_lessons"
+        private const val KEY_TODAY_CANTEEN = "today_canteen"
+        private const val KEY_TOMORROW_CANTEEN = "tomorrow_canteen"
         private const val KEY_DISPLAY_MODE = "display_mode"
         private const val KEY_WIDGET_THEME = "widget_theme"
         private const val KEY_INITIALIZED = "initialized_v1"
@@ -62,6 +105,8 @@ class ScheduleRepository(context: Context) {
         sample[5] = LessonEntry("Информатика", "36")
         saveTodayLessonsRaw(sample)
         saveTomorrowLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
+        saveTodayCanteenRaw(CanteenSetting())
+        saveTomorrowCanteenRaw(CanteenSetting())
     }
 
     fun checkAndRolloverIfNeeded(): Boolean {
@@ -89,11 +134,17 @@ class ScheduleRepository(context: Context) {
             if (hasTomorrow) {
                 saveTodayLessonsRaw(tomorrow)
                 saveTomorrowLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
+                saveTodayCanteenRaw(getTomorrowCanteenRaw())
+                saveTomorrowCanteenRaw(CanteenSetting())
             } else {
                 saveTodayLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
+                saveTodayCanteenRaw(CanteenSetting())
+                saveTomorrowCanteenRaw(CanteenSetting())
             }
         } else {
             saveTodayLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
+            saveTodayCanteenRaw(CanteenSetting())
+            saveTomorrowCanteenRaw(CanteenSetting())
         }
 
         prefs.edit().putString(KEY_TODAY_DATE, today.toString()).apply()
@@ -118,6 +169,26 @@ class ScheduleRepository(context: Context) {
     fun saveTomorrowLessons(lessons: List<LessonEntry>) {
         prefs.edit().putString(KEY_TODAY_DATE, LocalDate.now().toString()).apply()
         saveTomorrowLessonsRaw(lessons)
+    }
+
+    fun getTodayCanteen(): CanteenSetting {
+        checkAndRolloverIfNeeded()
+        return getTodayCanteenRaw()
+    }
+
+    fun getTomorrowCanteen(): CanteenSetting {
+        checkAndRolloverIfNeeded()
+        return getTomorrowCanteenRaw()
+    }
+
+    fun saveTodayCanteen(setting: CanteenSetting) {
+        prefs.edit().putString(KEY_TODAY_DATE, LocalDate.now().toString()).apply()
+        saveTodayCanteenRaw(setting)
+    }
+
+    fun saveTomorrowCanteen(setting: CanteenSetting) {
+        prefs.edit().putString(KEY_TODAY_DATE, LocalDate.now().toString()).apply()
+        saveTomorrowCanteenRaw(setting)
     }
 
     fun getDisplayMode(): DisplayMode {
@@ -150,11 +221,14 @@ class ScheduleRepository(context: Context) {
         val tomorrow = getTomorrowLessonsRaw()
         saveTodayLessons(tomorrow)
         saveTomorrowLessons(List(BellSchedule.slots.size) { LessonEntry() })
+        saveTodayCanteen(getTomorrowCanteenRaw())
+        saveTomorrowCanteen(CanteenSetting())
     }
 
     fun copyTodayToTomorrow() {
         val today = getTodayLessonsRaw()
         saveTomorrowLessons(today)
+        saveTomorrowCanteen(getTodayCanteenRaw())
     }
 
     private fun getTodayLessonsRaw(): List<LessonEntry> {
@@ -171,6 +245,39 @@ class ScheduleRepository(context: Context) {
 
     private fun saveTomorrowLessonsRaw(lessons: List<LessonEntry>) {
         prefs.edit().putString(KEY_TOMORROW_LESSONS, encodeLessons(lessons)).apply()
+    }
+
+    private fun getTodayCanteenRaw(): CanteenSetting {
+        return decodeCanteen(prefs.getString(KEY_TODAY_CANTEEN, null))
+    }
+
+    private fun getTomorrowCanteenRaw(): CanteenSetting {
+        return decodeCanteen(prefs.getString(KEY_TOMORROW_CANTEEN, null))
+    }
+
+    private fun saveTodayCanteenRaw(setting: CanteenSetting) {
+        prefs.edit().putString(KEY_TODAY_CANTEEN, encodeCanteen(setting)).apply()
+    }
+
+    private fun saveTomorrowCanteenRaw(setting: CanteenSetting) {
+        prefs.edit().putString(KEY_TOMORROW_CANTEEN, encodeCanteen(setting)).apply()
+    }
+
+    private fun encodeCanteen(setting: CanteenSetting): String {
+        return "${setting.mode.name}:${setting.customHour}:${setting.customMinute}"
+    }
+
+    private fun decodeCanteen(raw: String?): CanteenSetting {
+        if (raw.isNullOrBlank()) return CanteenSetting()
+        return try {
+            val parts = raw.split(":")
+            val mode = CanteenMode.valueOf(parts[0])
+            val h = parts.getOrNull(1)?.toIntOrNull() ?: 13
+            val m = parts.getOrNull(2)?.toIntOrNull() ?: 30
+            CanteenSetting(mode, h, m)
+        } catch (e: Exception) {
+            CanteenSetting()
+        }
     }
 
     private fun encodeLessons(lessons: List<LessonEntry>): String {
