@@ -76,7 +76,13 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_widget_emoji, state.emoji)
             views.setTextViewText(R.id.tv_widget_subject, state.subjectTitle)
             views.setTextViewText(R.id.tv_widget_time, state.timeRangeText)
-            views.setTextViewText(R.id.tv_widget_subtitle, state.subtitleText)
+
+            val combinedSubtitle = if (state.canteenBannerText.isNotEmpty()) {
+                "${state.subtitleText}\n${state.canteenBannerText}"
+            } else {
+                state.subtitleText
+            }
+            views.setTextViewText(R.id.tv_widget_subtitle, combinedSubtitle)
 
             if (state.roomText.isNotBlank()) {
                 views.setTextViewText(R.id.tv_widget_room, state.roomText)
