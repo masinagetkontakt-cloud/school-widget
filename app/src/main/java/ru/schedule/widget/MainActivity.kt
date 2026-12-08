@@ -136,9 +136,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
-        // Day editor tabs: Сегодня / Завтра
-        // Smart default: if it's after 15:00, many users open the app to enter tomorrow's schedule,
-        // but keep "Сегодня" selected unless they tap "Завтра".
         toggleDay.check(R.id.btn_tab_today)
         toggleDay.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
@@ -147,7 +144,6 @@ class MainActivity : AppCompatActivity() {
             loadSelectedDay()
         }
 
-        // Widget display mode toggle
         val modeBtnId = when (repo.getDisplayMode()) {
             DisplayMode.AUTO -> R.id.btn_mode_auto
             DisplayMode.TODAY -> R.id.btn_mode_today
@@ -165,12 +161,10 @@ class MainActivity : AppCompatActivity() {
             ScheduleWidgetProvider.updateAllWidgets(this)
         }
 
-        // Quick paste button
         findViewById<MaterialButton>(R.id.btn_quick_paste).setOnClickListener {
             showBulkPasteDialog()
         }
 
-        // Transfer / copy between days
         updateTransferButtonLabel()
         btnTransfer.setOnClickListener {
             if (editingTomorrow) {
@@ -185,7 +179,6 @@ class MainActivity : AppCompatActivity() {
             ScheduleWidgetProvider.updateAllWidgets(this)
         }
 
-        // Clear day button
         findViewById<MaterialButton>(R.id.btn_clear_day).setOnClickListener {
             val dayLabel = if (editingTomorrow) "«Завтра»" else "«Сегодня»"
             MaterialAlertDialogBuilder(this)
@@ -200,7 +193,6 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
 
-        // Settings / Bells / Pin Widget button
         findViewById<View>(R.id.btn_settings).setOnClickListener {
             showToolsMenu()
         }
@@ -376,11 +368,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showBulkPasteDialog() {
         val et = EditText(this).apply {
-            hint = "Вставь список уроков (каждый с новой строки):
-1. Алгебра
-2. Русский
-3. Физика 32
-4. Физра"
+            hint = listOf(
+                "Вставь список уроков (каждый с новой строки):",
+                "1. Алгебра",
+                "2. Русский",
+                "3. Физика 32",
+                "4. Физра"
+            ).joinToString("\n")
             minLines = 7
             gravity = android.view.Gravity.TOP
             setPadding(48, 32, 48, 32)
@@ -445,8 +439,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBellScheduleDialog() {
-        val text = BellSchedule.slots.joinToString("
-") { slot ->
+        val text = BellSchedule.slots.joinToString("\n") { slot ->
             "${slot.number} урок:   ${slot.rangeFormatted()}"
         }
         MaterialAlertDialogBuilder(this)
