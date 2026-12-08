@@ -25,9 +25,17 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             val repo = ScheduleRepository(context)
             val today = repo.getTodayLessons()
             val tomorrow = repo.getTomorrowLessons()
+            val todayCanteen = repo.getTodayCanteen()
+            val tomorrowCanteen = repo.getTomorrowCanteen()
             val mode = repo.getDisplayMode()
             val theme = repo.getWidgetTheme()
-            val state = ScheduleCalculator.compute(today, tomorrow, mode)
+            val state = ScheduleCalculator.compute(
+                today,
+                tomorrow,
+                mode,
+                todayCanteen,
+                tomorrowCanteen
+            )
 
             for (appWidgetId in ids) {
                 val views = buildRemoteViews(context, state, theme)
@@ -44,7 +52,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_schedule)
 
-            // Apply chosen background & secondary text tint
             val bgRes = when (theme) {
                 WidgetTheme.GLASS -> R.drawable.widget_bg_glass
                 WidgetTheme.GRAPHITE -> R.drawable.widget_bg_graphite
@@ -65,7 +72,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.tv_widget_subtitle, secondaryColor)
             views.setTextColor(R.id.tv_next_empty, secondaryColor)
 
-            // Left block
             views.setTextViewText(R.id.tv_widget_header, state.headerLabel)
             views.setTextViewText(R.id.tv_widget_emoji, state.emoji)
             views.setTextViewText(R.id.tv_widget_subject, state.subjectTitle)
@@ -79,7 +85,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.tv_widget_room, View.GONE)
             }
 
-            // Progress dots
             val dotIds = intArrayOf(
                 R.id.dot_0, R.id.dot_1, R.id.dot_2,
                 R.id.dot_3, R.id.dot_4, R.id.dot_5,
@@ -100,7 +105,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            // Right panel ("ДАЛЬШЕ")
             val containerIds = intArrayOf(R.id.next_item_0, R.id.next_item_1, R.id.next_item_2)
             val titleIds = intArrayOf(R.id.tv_next_title_0, R.id.tv_next_title_1, R.id.tv_next_title_2)
             val metaIds = intArrayOf(R.id.tv_next_meta_0, R.id.tv_next_meta_1, R.id.tv_next_meta_2)
@@ -123,7 +127,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            // Tap on widget -> open editor app
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -135,7 +138,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
 
-            // Tap on refresh icon -> force update right away
             val refreshIntent = Intent(context, ScheduleWidgetProvider::class.java).apply {
                 action = ACTION_REFRESH
             }
