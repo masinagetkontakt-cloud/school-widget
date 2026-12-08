@@ -19,6 +19,15 @@ enum class DisplayMode {
     TOMORROW
 }
 
+enum class WidgetTheme(val title: String) {
+    GLASS("🌑 Матовое стекло (под обои)"),
+    GRAPHITE("🖤 Тёмный графит"),
+    OLIVE("🌿 Хвойный / хаки"),
+    CLEAR("🪟 Прозрачная дымка"),
+    BLUE("🔵 Классический синий"),
+    VIOLET("🟣 Глубокий индиго")
+}
+
 class ScheduleRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -29,6 +38,7 @@ class ScheduleRepository(context: Context) {
         private const val KEY_TODAY_LESSONS = "today_lessons"
         private const val KEY_TOMORROW_LESSONS = "tomorrow_lessons"
         private const val KEY_DISPLAY_MODE = "display_mode"
+        private const val KEY_WIDGET_THEME = "widget_theme"
         private const val KEY_INITIALIZED = "initialized_v1"
     }
 
@@ -54,10 +64,6 @@ class ScheduleRepository(context: Context) {
         saveTomorrowLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
     }
 
-    /**
-     * Automatically rolls over "Tomorrow" -> "Today" when a new calendar day arrives.
-     * Returns true if a rollover occurred.
-     */
     fun checkAndRolloverIfNeeded(): Boolean {
         val today = LocalDate.now()
         val savedDateStr = prefs.getString(KEY_TODAY_DATE, null)
@@ -80,7 +86,6 @@ class ScheduleRepository(context: Context) {
         val hasTomorrow = tomorrow.any { !it.isEmpty }
 
         if (diff == 1L) {
-            // Normal overnight rollover: tomorrow becomes today
             if (hasTomorrow) {
                 saveTodayLessonsRaw(tomorrow)
                 saveTomorrowLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
@@ -88,7 +93,6 @@ class ScheduleRepository(context: Context) {
                 saveTodayLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
             }
         } else {
-            // More than 1 day passed (e.g. weekend): clear stale today, preserve tomorrow if filled
             saveTodayLessonsRaw(List(BellSchedule.slots.size) { LessonEntry() })
         }
 
@@ -127,6 +131,19 @@ class ScheduleRepository(context: Context) {
 
     fun setDisplayMode(mode: DisplayMode) {
         prefs.edit().putString(KEY_DISPLAY_MODE, mode.name).apply()
+    }
+
+    fun getWidgetTheme(): WidgetTheme {
+        val raw = prefs.getString(KEY_WIDGET_THEME, WidgetTheme.GLASS.name)
+        return try {
+            WidgetTheme.valueOf(raw ?: WidgetTheme.GLASS.name)
+        } catch (e: Exception) {
+            WidgetTheme.GLASS
+        }
+    }
+
+    fun setWidgetTheme(theme: WidgetTheme) {
+        prefs.edit().putString(KEY_WIDGET_THEME, theme.name).apply()
     }
 
     fun promoteTomorrowToToday() {
