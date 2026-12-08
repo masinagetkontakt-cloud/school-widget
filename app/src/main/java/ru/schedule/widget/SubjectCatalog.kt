@@ -150,7 +150,6 @@ object SubjectCatalog {
         val clean = rawText.trim().lowercase()
         if (clean.isEmpty()) return null
 
-        // Check exact or alias matches first (preferring longer aliases like "родной русский" over "русский")
         val scored = subjects.mapNotNull { preset ->
             val keys = (listOf(preset.name.lowercase(), preset.shortName.lowercase()) + preset.aliases)
                 .sortedByDescending { it.length }
@@ -192,8 +191,8 @@ object SubjectCatalog {
         val lines = input.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
         var autoIndex = 0
-        val numberedRegex = Regex("^([1-9])\s*[.)\-:]\s*(.+)$")
-        val trailingRoomRegex = Regex("^(.*?)(?:\s+(?:каб\.?\s*)?(\d+[а-яА-Яa-zA-Z]?|спортзал))$", RegexOption.IGNORE_CASE)
+        val numberedRegex = Regex("""^([1-9])\s*[.)\-:]\s*(.+)$""")
+        val trailingRoomRegex = Regex("""^(.*?)(?:\s+(?:каб\.?\s*)?(\d+[а-яА-Яa-zA-Z]?|спортзал))$""", RegexOption.IGNORE_CASE)
 
         for (line in lines) {
             var slotIdx = autoIndex
