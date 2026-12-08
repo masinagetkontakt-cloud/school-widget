@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         ScheduleWidgetProvider.updateAllWidgets(this)
 
         handleIncomingShareIntent(intent)
+        checkBotCloudUpdates(silent = true)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -115,7 +116,6 @@ class MainActivity : AppCompatActivity() {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
             if (imageUri != null) {
-                // Usually shared in the evening for tomorrow
                 toggleDay.check(R.id.btn_tab_tomorrow)
                 processScheduleImage(imageUri, switchToTomorrow = true)
             }
@@ -131,6 +131,30 @@ class MainActivity : AppCompatActivity() {
         ScheduleWidgetProvider.updateAllWidgets(this)
     }
 
+    private fun checkBotCloudUpdates(silent: Boolean) {
+        thread {
+            val updated = repo.syncFromBotCloud(forceApply = !silent)
+            runOnUiThread {
+                if (updated) {
+                    toggleDay.check(R.id.btn_tab_tomorrow)
+                    loadSelectedDay()
+                    ScheduleWidgetProvider.updateAllWidgets(this)
+                    Toast.makeText(
+                        this,
+                        "Загружено новое расписание от Telegram-бота ✓",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else if (!silent) {
+                    Toast.makeText(
+                        this,
+                        "Новых расписаний в боте пока нет",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     private fun setupHeaderDate() {
         val today = LocalDate.now()
         val dayName = ScheduleCalculator.formatDayNominative(today.dayOfWeek)
@@ -142,7 +166,6 @@ class MainActivity : AppCompatActivity() {
         lessonsContainer.removeAllViews()
         rowHolders.clear()
 
-        // Top action row: Canteen selector + Photo AI scan button
         val topActionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -156,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         val canteenCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(32, 24, 28, 24)
+            setPadding(28, 24, 24, 24)
             background = GradientDrawable().apply {
                 setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
                 cornerRadius = 36f
@@ -166,7 +189,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f
             ).apply {
-                marginEnd = 16
+                marginEnd = 12
             }
             setOnClickListener {
                 showCanteenPickerDialog()
@@ -189,10 +212,38 @@ class MainActivity : AppCompatActivity() {
         canteenCard.addView(tvCanteenTitle)
         canteenCard.addView(tvCanteenStatus)
 
+        val botSyncCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(26, 24, 26, 24)
+            background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
+                cornerRadius = 36f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = 12
+            }
+            setOnClickListener {
+                Toast.makeText(this@MainActivity, "Проверяю Telegram-бота...", Toast.LENGTH_SHORT).show()
+                checkBotCloudUpdates(silent = false)
+            }
+        }
+
+        val tvBotSync = TextView(this).apply {
+            text = "✈️ Из бота"
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        botSyncCard.addView(tvBotSync)
+
         val photoScanCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(32, 24, 32, 24)
+            setPadding(26, 24, 26, 24)
             background = GradientDrawable().apply {
                 setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
                 cornerRadius = 36f
@@ -207,7 +258,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val tvPhotoScan = TextView(this).apply {
-            text = "📷 Из фото"
+            text = "📷 Фото"
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
@@ -215,6 +266,7 @@ class MainActivity : AppCompatActivity() {
         photoScanCard.addView(tvPhotoScan)
 
         topActionsRow.addView(canteenCard)
+        topActionsRow.addView(botSyncCard)
         topActionsRow.addView(photoScanCard)
         lessonsContainer.addView(topActionsRow)
 
@@ -261,18 +313,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun processScheduleImage(uri: Uri, switchToTomorrow: Boolean) {
         val workerUrl = repo.getWorkerUrl()
-        if (workerUrl.isBlank()) {
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Укажи ссылку на сервер")
-                .setMessage("Чтобы распознавать расписание с фото без VPN, вставь ссылку на свой Cloudflare Worker (например, https://school-schedule-ai.xxx.workers.dev).")
-                .setPositiveButton("Указать сейчас") { _, _ ->
-                    showWorkerUrlDialog()
-                }
-                .setNegativeButton("Отмена", null)
-                .show()
-            return
-        }
-
         val targetClass = repo.getClassName()
         @Suppress("DEPRECATION")
         val progress = ProgressDialog(this).apply {
@@ -751,33 +791,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun showToolsMenu() {
         val options = arrayOf(
-            "🌐 Сервер распознавания фото (Cloudflare)",
+            "✈️ Проверить расписание из Telegram-бота",
             "🎓 Класс для поиска (${repo.getClassName()})",
+            "🌐 Сервер распознавания (Cloudflare)",
             "🍽️ Время столовой",
             "🎨 Цвет и фон виджета",
             "📌 Добавить виджет на рабочий стол",
             "🔔 Посмотреть расписание звонков",
             "🔋 Разрешить фоновую работу (важно для таймера)",
-            "⏰ Проверить разрешение точных будильников",
-            "🔄 Принудительно обновить виджет"
+            "⏰ Проверить разрешение точных будильников"
         )
 
         MaterialAlertDialogBuilder(this)
             .setTitle("Настройки и инструменты")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showWorkerUrlDialog()
+                    0 -> checkBotCloudUpdates(silent = false)
                     1 -> showClassNameDialog()
-                    2 -> showCanteenPickerDialog()
-                    3 -> showThemePickerDialog()
-                    4 -> requestPinWidget()
-                    5 -> showBellScheduleDialog()
-                    6 -> requestIgnoreBatteryOptimization()
-                    7 -> openExactAlarmSettings()
-                    8 -> {
-                        ScheduleWidgetProvider.updateAllWidgets(this)
-                        Toast.makeText(this, "Виджет обновлён", Toast.LENGTH_SHORT).show()
-                    }
+                    2 -> showWorkerUrlDialog()
+                    3 -> showCanteenPickerDialog()
+                    4 -> showThemePickerDialog()
+                    5 -> requestPinWidget()
+                    6 -> showBellScheduleDialog()
+                    7 -> requestIgnoreBatteryOptimization()
+                    8 -> openExactAlarmSettings()
                 }
             }
             .show()
@@ -789,14 +826,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(52, 24, 52, 8)
         }
         val etUrl = EditText(this).apply {
-            hint = "https://school-schedule-ai.xxx.workers.dev"
+            hint = "https://school-schedule-ai.masinagetkontakt.workers.dev"
             setText(repo.getWorkerUrl())
         }
         container.addView(etUrl)
 
         MaterialAlertDialogBuilder(this)
             .setTitle("Сервер распознавания (без VPN)")
-            .setMessage("Вставь ссылку на свой Cloudflare Worker:")
+            .setMessage("Ссылка уже вшита автоматически, менять не нужно:")
             .setView(container)
             .setPositiveButton("Сохранить") { _, _ ->
                 repo.setWorkerUrl(etUrl.text.toString())
@@ -818,7 +855,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(etClass)
 
         MaterialAlertDialogBuilder(this)
-            .setTitle("Какой класс искать на фото")
+            .setTitle("Какой класс искать")
             .setView(container)
             .setPositiveButton("Сохранить") { _, _ ->
                 repo.setClassName(etClass.text.toString())
