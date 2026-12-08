@@ -1,11 +1,14 @@
 package ru.schedule.widget
 
 import android.app.AlarmManager
+import android.app.ProgressDialog
 import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -15,6 +18,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Base64
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -23,6 +27,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
@@ -31,9 +36,14 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,6 +69,14 @@ class MainActivity : AppCompatActivity() {
         val btnClear: View
     )
 
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            processScheduleImage(uri, switchToTomorrow = editingTomorrow)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -77,6 +95,31 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         loadSelectedDay()
         ScheduleWidgetProvider.updateAllWidgets(this)
+
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            handleIncomingShareIntent(intent)
+        }
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            val imageUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (imageUri != null) {
+                // Usually shared in the evening for tomorrow
+                toggleDay.check(R.id.btn_tab_tomorrow)
+                processScheduleImage(imageUri, switchToTomorrow = true)
+            }
+        }
     }
 
     override fun onResume() {
@@ -99,20 +142,31 @@ class MainActivity : AppCompatActivity() {
         lessonsContainer.removeAllViews()
         rowHolders.clear()
 
-        // Canteen selector bar right above lesson rows
-        val canteenCard = LinearLayout(this).apply {
+        // Top action row: Canteen selector + Photo AI scan button
+        val topActionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(36, 26, 36, 26)
-            background = GradientDrawable().apply {
-                setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
-                cornerRadius = 36f
-            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 bottomMargin = 20
+            }
+        }
+
+        val canteenCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(32, 24, 28, 24)
+            background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
+                cornerRadius = 36f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                marginEnd = 16
             }
             setOnClickListener {
                 showCanteenPickerDialog()
@@ -120,21 +174,49 @@ class MainActivity : AppCompatActivity() {
         }
 
         val tvCanteenTitle = TextView(this).apply {
-            text = "🍽️ Столовая"
-            textSize = 15f
+            text = "🍽️ Обед"
+            textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         tvCanteenStatus = TextView(this).apply {
-            textSize = 14f
+            textSize = 13f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
         }
 
         canteenCard.addView(tvCanteenTitle)
         canteenCard.addView(tvCanteenStatus)
-        lessonsContainer.addView(canteenCard)
+
+        val photoScanCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(32, 24, 32, 24)
+            background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
+                cornerRadius = 36f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                pickImageLauncher.launch("image/*")
+            }
+        }
+
+        val tvPhotoScan = TextView(this).apply {
+            text = "📷 Из фото"
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        photoScanCard.addView(tvPhotoScan)
+
+        topActionsRow.addView(canteenCard)
+        topActionsRow.addView(photoScanCard)
+        lessonsContainer.addView(topActionsRow)
 
         val inflater = LayoutInflater.from(this)
         for ((index, slot) in BellSchedule.slots.withIndex()) {
@@ -175,6 +257,160 @@ class MainActivity : AppCompatActivity() {
             lessonsContainer.addView(rowView)
             rowHolders.add(RowHolder(index, tvSubject, etRoom, btnClear))
         }
+    }
+
+    private fun processScheduleImage(uri: Uri, switchToTomorrow: Boolean) {
+        val workerUrl = repo.getWorkerUrl()
+        if (workerUrl.isBlank()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Укажи ссылку на сервер")
+                .setMessage("Чтобы распознавать расписание с фото без VPN, вставь ссылку на свой Cloudflare Worker (например, https://school-schedule-ai.xxx.workers.dev).")
+                .setPositiveButton("Указать сейчас") { _, _ ->
+                    showWorkerUrlDialog()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+            return
+        }
+
+        val targetClass = repo.getClassName()
+        @Suppress("DEPRECATION")
+        val progress = ProgressDialog(this).apply {
+            setMessage("Ищу расписание для «$targetClass»...")
+            setCancelable(false)
+            show()
+        }
+
+        thread {
+            try {
+                val base64Image = encodeUriToScaledBase64(uri)
+                val payload = JSONObject().apply {
+                    put("imageBase64", base64Image)
+                    put("mimeType", "image/jpeg")
+                    put("className", targetClass)
+                }
+
+                val url = URL(workerUrl)
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    connectTimeout = 25000
+                    readTimeout = 35000
+                    doOutput = true
+                }
+
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                val code = conn.responseCode
+                val respText = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+
+                if (code !in 200..299) {
+                    throw RuntimeException("Ошибка сервера ($code): $respText")
+                }
+
+                val parsedJson = JSONObject(respText)
+                if (parsedJson.has("error")) {
+                    throw RuntimeException(parsedJson.getString("error"))
+                }
+
+                val newLessons = MutableList(BellSchedule.slots.size) { LessonEntry() }
+                val lessonsArr = parsedJson.optJSONArray("lessons")
+                if (lessonsArr != null) {
+                    for (i in 0 until lessonsArr.length()) {
+                        val obj = lessonsArr.getJSONObject(i)
+                        val num = obj.optInt("number", i + 1)
+                        val slotIdx = num - 1
+                        if (slotIdx in newLessons.indices) {
+                            val rawSubj = obj.optString("subject", "").trim()
+                            val rawRoom = obj.optString("room", "").trim()
+                            if (rawSubj.isNotEmpty()) {
+                                val matched = SubjectCatalog.subjects.firstOrNull {
+                                    it.name.equals(rawSubj, ignoreCase = true)
+                                }
+                                val finalSubj = matched?.name ?: rawSubj
+                                val finalRoom = rawRoom.ifEmpty { matched?.defaultRoom ?: "" }
+                                newLessons[slotIdx] = LessonEntry(finalSubj, finalRoom)
+                            }
+                        }
+                    }
+                }
+
+                val canteenStr = parsedJson.optString("canteenTime", "").trim()
+                val parsedCanteen: CanteenSetting? = parseCanteenTimeString(canteenStr)
+
+                runOnUiThread {
+                    progress.dismiss()
+                    editingTomorrow = switchToTomorrow
+                    currentLessons = newLessons
+                    if (switchToTomorrow) {
+                        repo.saveTomorrowLessons(newLessons)
+                        if (parsedCanteen != null) repo.saveTomorrowCanteen(parsedCanteen)
+                    } else {
+                        repo.saveTodayLessons(newLessons)
+                        if (parsedCanteen != null) repo.saveTodayCanteen(parsedCanteen)
+                    }
+                    updateCanteenBar()
+                    bindAllRows()
+                    ScheduleWidgetProvider.updateAllWidgets(this)
+                    val targetLabel = if (switchToTomorrow) "Завтра" else "Сегодня"
+                    Toast.makeText(
+                        this,
+                        "Готово! Расписание ($targetClass) загружено на «$targetLabel»",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Не удалось распознать")
+                        .setMessage(e.message ?: "Неизвестная ошибка сети")
+                        .setPositiveButton("Ок", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun parseCanteenTimeString(raw: String): CanteenSetting? {
+        val match = Regex("""(\d{1,2}):(\d{2})""").find(raw) ?: return null
+        val h = match.groupValues[1].toIntOrNull() ?: return null
+        val m = match.groupValues[2].toIntOrNull() ?: return null
+        return when {
+            h == 13 && m == 30 -> CanteenSetting(CanteenMode.USUAL, 13, 30)
+            h == 12 && m == 45 -> CanteenSetting(CanteenMode.EARLY_1245, 12, 45)
+            else -> CanteenSetting(CanteenMode.CUSTOM, h, m)
+        }
+    }
+
+    private fun encodeUriToScaledBase64(uri: Uri): String {
+        val inputStream = contentResolver.openInputStream(uri)
+            ?: throw RuntimeException("Не удалось открыть файл изображения")
+        val original = inputStream.use { BitmapFactory.decodeStream(it) }
+            ?: throw RuntimeException("Файл не является корректным изображением")
+
+        val maxSide = 1800
+        val w = original.width
+        val h = original.height
+        val scaled = if (w > maxSide || h > maxSide) {
+            val scale = maxSide.toFloat() / maxOf(w, h)
+            Bitmap.createScaledBitmap(
+                original,
+                (w * scale).toInt(),
+                (h * scale).toInt(),
+                true
+            )
+        } else {
+            original
+        }
+
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun setupControls() {
@@ -261,7 +497,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateCanteenBar() {
         val setting = if (editingTomorrow) repo.getTomorrowCanteen() else repo.getTodayCanteen()
-        tvCanteenStatus.text = "${setting.formatLabel()} ▾"
+        val shortLabel = when (setting.mode) {
+            CanteenMode.USUAL -> "13:30"
+            CanteenMode.EARLY_1245 -> "12:45"
+            CanteenMode.CUSTOM -> String.format(
+                Locale.US,
+                "%02d:%02d",
+                setting.customHour,
+                setting.customMinute
+            )
+            CanteenMode.NONE -> "Нет"
+        }
+        tvCanteenStatus.text = "$shortLabel ▾"
     }
 
     private fun showCanteenPickerDialog() {
@@ -504,6 +751,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showToolsMenu() {
         val options = arrayOf(
+            "🌐 Сервер распознавания фото (Cloudflare)",
+            "🎓 Класс для поиска (${repo.getClassName()})",
             "🍽️ Время столовой",
             "🎨 Цвет и фон виджета",
             "📌 Добавить виджет на рабочий стол",
@@ -517,18 +766,65 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Настройки и инструменты")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showCanteenPickerDialog()
-                    1 -> showThemePickerDialog()
-                    2 -> requestPinWidget()
-                    3 -> showBellScheduleDialog()
-                    4 -> requestIgnoreBatteryOptimization()
-                    5 -> openExactAlarmSettings()
-                    6 -> {
+                    0 -> showWorkerUrlDialog()
+                    1 -> showClassNameDialog()
+                    2 -> showCanteenPickerDialog()
+                    3 -> showThemePickerDialog()
+                    4 -> requestPinWidget()
+                    5 -> showBellScheduleDialog()
+                    6 -> requestIgnoreBatteryOptimization()
+                    7 -> openExactAlarmSettings()
+                    8 -> {
                         ScheduleWidgetProvider.updateAllWidgets(this)
                         Toast.makeText(this, "Виджет обновлён", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
+            .show()
+    }
+
+    private fun showWorkerUrlDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(52, 24, 52, 8)
+        }
+        val etUrl = EditText(this).apply {
+            hint = "https://school-schedule-ai.xxx.workers.dev"
+            setText(repo.getWorkerUrl())
+        }
+        container.addView(etUrl)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Сервер распознавания (без VPN)")
+            .setMessage("Вставь ссылку на свой Cloudflare Worker:")
+            .setView(container)
+            .setPositiveButton("Сохранить") { _, _ ->
+                repo.setWorkerUrl(etUrl.text.toString())
+                Toast.makeText(this, "Ссылка сохранена ✓", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showClassNameDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(52, 24, 52, 8)
+        }
+        val etClass = EditText(this).apply {
+            hint = "Например: 10А тех"
+            setText(repo.getClassName())
+        }
+        container.addView(etClass)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Какой класс искать на фото")
+            .setView(container)
+            .setPositiveButton("Сохранить") { _, _ ->
+                repo.setClassName(etClass.text.toString())
+                Toast.makeText(this, "Класс: ${repo.getClassName()}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Отмена", null)
             .show()
     }
 
