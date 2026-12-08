@@ -77,8 +77,11 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_widget_subject, state.subjectTitle)
             views.setTextViewText(R.id.tv_widget_time, state.timeRangeText)
 
-            val combinedSubtitle = if (state.canteenBannerText.isNotEmpty()) {
-                "${state.subtitleText}\n${state.canteenBannerText}"
+            val compactCanteen = state.canteenBannerText
+                .replace("Столовая в ", "")
+                .trim()
+            val combinedSubtitle = if (compactCanteen.isNotEmpty()) {
+                "${state.subtitleText} • $compactCanteen"
             } else {
                 state.subtitleText
             }
