@@ -400,6 +400,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showToolsMenu() {
         val options = arrayOf(
+            "🎨 Цвет и фон виджета",
             "📌 Добавить виджет на рабочий стол",
             "🔔 Посмотреть расписание звонков",
             "🔋 Разрешить фоновую работу (важно для таймера)",
@@ -411,16 +412,34 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Настройки и инструменты")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> requestPinWidget()
-                    1 -> showBellScheduleDialog()
-                    2 -> requestIgnoreBatteryOptimization()
-                    3 -> openExactAlarmSettings()
-                    4 -> {
+                    0 -> showThemePickerDialog()
+                    1 -> requestPinWidget()
+                    2 -> showBellScheduleDialog()
+                    3 -> requestIgnoreBatteryOptimization()
+                    4 -> openExactAlarmSettings()
+                    5 -> {
                         ScheduleWidgetProvider.updateAllWidgets(this)
                         Toast.makeText(this, "Виджет обновлён", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
+            .show()
+    }
+
+    private fun showThemePickerDialog() {
+        val themes = WidgetTheme.values()
+        val titles = themes.map { it.title }.toTypedArray()
+        val currentIdx = themes.indexOf(repo.getWidgetTheme()).coerceAtLeast(0)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Цвет и фон виджета")
+            .setSingleChoiceItems(titles, currentIdx) { dialog, which ->
+                repo.setWidgetTheme(themes[which])
+                ScheduleWidgetProvider.updateAllWidgets(this)
+                dialog.dismiss()
+                Toast.makeText(this, "Цвет виджета обновлён", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
             .show()
     }
 
