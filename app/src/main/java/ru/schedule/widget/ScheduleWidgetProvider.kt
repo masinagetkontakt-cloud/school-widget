@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 
@@ -25,18 +26,44 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             val today = repo.getTodayLessons()
             val tomorrow = repo.getTomorrowLessons()
             val mode = repo.getDisplayMode()
+            val theme = repo.getWidgetTheme()
             val state = ScheduleCalculator.compute(today, tomorrow, mode)
 
             for (appWidgetId in ids) {
-                val views = buildRemoteViews(context, state)
+                val views = buildRemoteViews(context, state, theme)
                 manager.updateAppWidget(appWidgetId, views)
             }
 
             WidgetAlarmScheduler.scheduleNextTick(context, state.isLiveActiveWindow)
         }
 
-        private fun buildRemoteViews(context: Context, state: WidgetUiState): RemoteViews {
+        private fun buildRemoteViews(
+            context: Context,
+            state: WidgetUiState,
+            theme: WidgetTheme
+        ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_schedule)
+
+            // Apply chosen background & secondary text tint
+            val bgRes = when (theme) {
+                WidgetTheme.GLASS -> R.drawable.widget_bg_glass
+                WidgetTheme.GRAPHITE -> R.drawable.widget_bg_graphite
+                WidgetTheme.OLIVE -> R.drawable.widget_bg_olive
+                WidgetTheme.CLEAR -> R.drawable.widget_bg_clear
+                WidgetTheme.BLUE -> R.drawable.widget_bg
+                WidgetTheme.VIOLET -> R.drawable.widget_bg_violet
+            }
+            views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
+
+            val secondaryColor = when (theme) {
+                WidgetTheme.BLUE -> Color.parseColor("#BDD9FF")
+                WidgetTheme.VIOLET -> Color.parseColor("#D4C7FF")
+                WidgetTheme.OLIVE -> Color.parseColor("#C5D6C5")
+                else -> Color.parseColor("#B8C2CC")
+            }
+            views.setTextColor(R.id.tv_widget_header, secondaryColor)
+            views.setTextColor(R.id.tv_widget_subtitle, secondaryColor)
+            views.setTextColor(R.id.tv_next_empty, secondaryColor)
 
             // Left block
             views.setTextViewText(R.id.tv_widget_header, state.headerLabel)
@@ -52,7 +79,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.tv_widget_room, View.GONE)
             }
 
-            // Progress dots (up to 9)
+            // Progress dots
             val dotIds = intArrayOf(
                 R.id.dot_0, R.id.dot_1, R.id.dot_2,
                 R.id.dot_3, R.id.dot_4, R.id.dot_5,
@@ -89,6 +116,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                         views.setViewVisibility(containerIds[i], View.VISIBLE)
                         views.setTextViewText(titleIds[i], "${item.emoji} ${item.shortName}")
                         views.setTextViewText(metaIds[i], item.timeAndRoom)
+                        views.setTextColor(metaIds[i], secondaryColor)
                     } else {
                         views.setViewVisibility(containerIds[i], View.GONE)
                     }
