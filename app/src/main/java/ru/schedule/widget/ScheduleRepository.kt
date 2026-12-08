@@ -82,6 +82,8 @@ class ScheduleRepository(context: Context) {
         private const val KEY_TOMORROW_CANTEEN = "tomorrow_canteen"
         private const val KEY_DISPLAY_MODE = "display_mode"
         private const val KEY_WIDGET_THEME = "widget_theme"
+        private const val KEY_WORKER_URL = "worker_url"
+        private const val KEY_CLASS_NAME = "class_name"
         private const val KEY_INITIALIZED = "initialized_v1"
     }
 
@@ -215,6 +217,23 @@ class ScheduleRepository(context: Context) {
 
     fun setWidgetTheme(theme: WidgetTheme) {
         prefs.edit().putString(KEY_WIDGET_THEME, theme.name).apply()
+    }
+
+    fun getWorkerUrl(): String {
+        return prefs.getString(KEY_WORKER_URL, "") ?: ""
+    }
+
+    fun setWorkerUrl(url: String) {
+        prefs.edit().putString(KEY_WORKER_URL, url.trim()).apply()
+    }
+
+    fun getClassName(): String {
+        return prefs.getString(KEY_CLASS_NAME, "10А тех") ?: "10А тех"
+    }
+
+    fun setClassName(name: String) {
+        val clean = name.trim().ifEmpty { "10А тех" }
+        prefs.edit().putString(KEY_CLASS_NAME, clean).apply()
     }
 
     fun promoteTomorrowToToday() {
