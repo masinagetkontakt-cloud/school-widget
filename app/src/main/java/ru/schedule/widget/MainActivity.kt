@@ -1,332 +1,518 @@
 package ru.schedule.widget
 
-import android.app.AlarmManager
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
+import android.app.AlertDialog
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
-import android.util.TypedValue
-import android.view.View
-import android.widget.RemoteViews
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Calendar
+import java.util.UUID
 import kotlin.concurrent.thread
 
-class ScheduleWidgetProvider : AppWidgetProvider() {
+class MainActivity : AppCompatActivity() {
 
-    companion object {
-        const val ACTION_TICK = "ru.schedule.widget.ACTION_TICK"
-        const val ACTION_PE_DONE = "ru.schedule.widget.ACTION_PE_DONE"
-        const val ACTION_SYNC = "ru.schedule.widget.ACTION_SYNC"
+    private var currentDay = "today"
+    private var versionTapCount = 0
 
-        // Алиас для совместимости со старым BootReceiver.kt
-        fun updateAllWidgets(ctx: Context) = updateAll(ctx)
+    private lateinit var btnTabToday: Button
+    private lateinit var btnTabTomorrow: Button
+    private lateinit var tvStatusBanner: TextView
+    private lateinit var tvCanteenBar: TextView
+    private lateinit var containerLessons: LinearLayout
 
-        fun updateAll(ctx: Context, skipAutoSync: Boolean = false) {
-            ScheduleStorage.checkDayRollover(ctx)
-            SilentModeManager.syncForCurrentTime(ctx)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
 
-            val manager = AppWidgetManager.getInstance(ctx)
-            val ids = manager.getAppWidgetIds(ComponentName(ctx, ScheduleWidgetProvider::class.java))
-            for (id in ids) {
-                renderWidget(ctx, manager, id)
-            }
-            scheduleNextTick(ctx)
+        ScheduleStorage.checkDayRollover(this)
 
-            // Фоновая автосинхронизация с облаком раз в 10 минут
-            if (!skipAutoSync && ScheduleStorage.isAutoSyncEnabled(ctx)) {
-                val elapsed = System.currentTimeMillis() - ScheduleStorage.getLastSyncTs(ctx)
-                if (elapsed >= 10 * 60 * 1000L) {
-                    syncFromCloudAsync(ctx)
-                }
-            }
+        btnTabToday = findViewById(R.id.btnTabToday)
+        btnTabTomorrow = findViewById(R.id.btnTabTomorrow)
+        tvStatusBanner = findViewById(R.id.tvStatusBanner)
+        tvCanteenBar = findViewById(R.id.tvCanteenBar)
+        containerLessons = findViewById(R.id.containerLessons)
+
+        // Авто-выбор вкладки «Завтра», если сегодня уроки уже закончились
+        currentDay = if (ScheduleStorage.isSchoolOverForToday(this)) "tomorrow" else "today"
+
+        btnTabToday.setOnClickListener { switchTab("today") }
+        btnTabTomorrow.setOnClickListener { switchTab("tomorrow") }
+        tvCanteenBar.setOnClickListener { showCanteenDialog() }
+
+        findViewById<Button>(R.id.btnSyncBot).setOnClickListener { fetchFromCloudflare() }
+        findViewById<Button>(R.id.btnShare).setOnClickListener { copyScheduleToClipboard() }
+        findViewById<Button>(R.id.btnSettings).setOnClickListener { showSettingsDialog() }
+        findViewById<Button>(R.id.btnAddLesson).setOnClickListener { showLessonEditor(null) }
+
+        refreshUI()
+        ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUI()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedBg(colorHex: String, radiusDp: Int = 14): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(Color.parseColor(colorHex))
+            cornerRadius = dp(radiusDp).toFloat()
         }
 
-        fun syncFromCloudAsync(ctx: Context, targetDayOverride: String? = null, onDone: ((Boolean, Int) -> Unit)? = null) {
-            thread {
-                try {
-                    val conn = URL("${ScheduleStorage.WORKER_URL}/latest").openConnection() as HttpURLConnection
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 8000
-                    val text = conn.inputStream.bufferedReader().readText()
-                    val json = JSONObject(text)
-                    val arr = json.optJSONArray("lessons")
-                    val list = mutableListOf<Lesson>()
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.getJSONObject(i)
-                            list.add(Lesson(o.getInt("number"), o.getString("subject"), o.optString("room", "")))
-                        }
-                    }
-                    val canteen = json.optString("canteenTime", "13:40")
-                    val dateLabel = json.optString("dateLabel", "")
+    private fun switchTab(day: String) {
+        currentDay = day
+        refreshUI()
+    }
 
-                    val targetDay = targetDayOverride
-                        ?: if (ScheduleStorage.isSchoolOverForToday(ctx)) "tomorrow" else "today"
+    private fun refreshUI() {
+        btnTabToday.background = roundedBg(if (currentDay == "today") "#3D59A1" else "#1E2233", 12)
+        btnTabTomorrow.background = roundedBg(if (currentDay == "tomorrow") "#3D59A1" else "#1E2233", 12)
 
-                    if (list.isNotEmpty()) {
-                        ScheduleStorage.saveLessons(ctx, targetDay, list)
-                    }
-                    ScheduleStorage.setCanteenTime(ctx, canteen)
-                    if (dateLabel.isNotBlank()) ScheduleStorage.setDateLabel(ctx, dateLabel)
-                    ScheduleStorage.setLastSyncTs(ctx, System.currentTimeMillis())
+        tvStatusBanner.background = roundedBg("#1B2032", 12)
+        tvStatusBanner.text = ScheduleStorage.buildLiveStatus(this)
 
-                    updateAll(ctx, skipAutoSync = true)
-                    onDone?.invoke(true, list.size)
-                } catch (_: Exception) {
-                    onDone?.invoke(false, 0)
-                }
+        val canteen = ScheduleStorage.getCanteenTime(this)
+        tvCanteenBar.text = if (canteen.isNotBlank()) "🍽️ Обед: $canteen" else "🚫 Без столовой"
+
+        containerLessons.removeAllViews()
+        val lessons = ScheduleStorage.getLessons(this, currentDay)
+
+        if (lessons.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Список пуст.\nНажми «✈ Из бота» или «+ Добавить урок»."
+                setTextColor(Color.parseColor("#8B93B3"))
+                gravity = Gravity.CENTER
+                textSize = 15f
+                setPadding(dp(16), dp(40), dp(16), dp(40))
             }
+            containerLessons.addView(emptyTv)
+            return
         }
 
-        private fun renderWidget(ctx: Context, manager: AppWidgetManager, widgetId: Int) {
-            val views = RemoteViews(ctx.packageName, R.layout.widget_schedule)
-            val theme = ScheduleStorage.getTheme(ctx)
+        for (lesson in lessons) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = roundedBg("#1E2233", 14)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, 0, dp(8)) }
+            }
 
-            // Применяем твои оригинальные скруглённые фоны из res/drawable/
-            val bgResId = ctx.resources.getIdentifier(theme.drawableName, "drawable", ctx.packageName)
-            if (bgResId != 0) {
-                views.setInt(R.id.widgetRoot, "setBackgroundResource", bgResId)
-            } else {
-                val fallbackId = ctx.resources.getIdentifier("widget_bg", "drawable", ctx.packageName)
-                if (fallbackId != 0) {
-                    views.setInt(R.id.widgetRoot, "setBackgroundResource", fallbackId)
+            val bellRange = ScheduleStorage.BELLS[lesson.number]
+            val timeCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, 0, dp(12), 0)
+            }
+            timeCol.addView(TextView(this).apply {
+                text = "${lesson.number}"
+                setTextColor(Color.parseColor("#7AA2F7"))
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+            })
+            if (bellRange != null) {
+                timeCol.addView(TextView(this).apply {
+                    text = ScheduleStorage.formatMinutes(bellRange.first)
+                    setTextColor(Color.parseColor("#7880A0"))
+                    textSize = 11f
+                })
+            }
+
+            val tvSubject = TextView(this).apply {
+                text = lesson.subject
+                setTextColor(Color.WHITE)
+                textSize = 16f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val isReplaced = ScheduleStorage.isRoomReplaced(lesson.subject, lesson.room)
+            val tvRoom = TextView(this).apply {
+                text = when {
+                    lesson.room.isBlank() -> "—"
+                    isReplaced -> "${lesson.room}!"
+                    else -> lesson.room
+                }
+                setTextColor(if (isReplaced) Color.parseColor("#FFB86C") else Color.parseColor("#A9B1D6"))
+                textSize = 14f
+                setTypeface(null, if (isReplaced) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = roundedBg(if (isReplaced) "#3D2B1F" else "#292E42", 8)
+            }
+
+            row.setOnClickListener { showLessonEditor(lesson) }
+
+            row.addView(timeCol)
+            row.addView(tvSubject)
+            row.addView(tvRoom)
+            containerLessons.addView(row)
+        }
+    }
+
+    private fun fetchFromCloudflare() {
+        Toast.makeText(this, "Обновляю из бота...", Toast.LENGTH_SHORT).show()
+        ScheduleWidgetProvider.syncFromCloudAsync(this, targetDayOverride = currentDay) { ok, count ->
+            runOnUiThread {
+                if (ok) {
+                    refreshUI()
+                    Toast.makeText(this, "✅ Загружено уроков: $count", Toast.LENGTH_SHORT).show()
                 } else {
-                    views.setInt(R.id.widgetRoot, "setBackgroundColor", theme.fallbackBg)
+                    Toast.makeText(this, "❌ Не удалось связаться с облаком", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
 
-            val isOver = ScheduleStorage.isSchoolOverForToday(ctx)
-            val tomorrowLessons = ScheduleStorage.getLessons(ctx, "tomorrow")
-            val showTomorrow = isOver || (ScheduleStorage.getLessons(ctx, "today").isEmpty() && tomorrowLessons.isNotEmpty())
-            val dayKey = if (showTomorrow) "tomorrow" else "today"
-            val targetDate = if (showTomorrow) ScheduleStorage.tomorrowKey() else ScheduleStorage.todayKey()
-            val lessons = ScheduleStorage.getLessons(ctx, dayKey)
-
-            val cal = Calendar.getInstance()
-            val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-
-            // Шапка + таймер до столовой
-            val canteen = ScheduleStorage.getCanteenTime(ctx)
-            val canteenPart = buildCanteenHeader(canteen, showTomorrow, nowMin)
-            val dayTitle = if (showTomorrow) "Завтра" else "Сегодня"
-            views.setTextViewText(R.id.tvWidgetHeader, "$dayTitle$canteenPart")
-            views.setTextColor(R.id.tvWidgetHeader, theme.accentColor)
-
-            // Клик по шапке -> открыть приложение; клик по ↻ -> мгновенная синхра из бота
-            val openIntent = PendingIntent.getActivity(
-                ctx, 0, Intent(ctx, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.tvWidgetHeader, openIntent)
-            views.setOnClickPendingIntent(R.id.tvWidgetLessons, openIntent)
-
-            val syncIntent = PendingIntent.getBroadcast(
-                ctx, 105,
-                Intent(ctx, ScheduleWidgetProvider::class.java).apply { action = ACTION_SYNC },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.btnWidgetSync, syncIntent)
-
-            // Живая строка таймера (текущий урок / перемена / обратный отсчёт)
-            if (!showTomorrow) {
-                views.setViewVisibility(R.id.tvWidgetStatus, View.VISIBLE)
-                views.setTextViewText(R.id.tvWidgetStatus, ScheduleStorage.buildLiveStatus(ctx))
-            } else {
-                val firstNext = lessons.firstOrNull { !it.subject.equals("Кейс", true) }
-                val nextHint = if (firstNext != null) {
-                    val startStr = ScheduleStorage.BELLS[firstNext.number]?.first?.let { ScheduleStorage.formatMinutes(it) } ?: "08:30"
-                    "⏰ Завтра к ${firstNext.number}-му уроку ($startStr)"
-                } else {
-                    "✨ Завтра свободный день"
-                }
-                views.setViewVisibility(R.id.tvWidgetStatus, View.VISIBLE)
-                views.setTextViewText(R.id.tvWidgetStatus, nextHint)
+    private fun copyScheduleToClipboard() {
+        val lessons = ScheduleStorage.getLessons(this, currentDay)
+        val dayName = if (currentDay == "tomorrow") "Завтра" else "Сегодня"
+        val sb = StringBuilder("📅 $dayName (10А тех):\n")
+        if (lessons.isEmpty()) {
+            sb.append("Уроков нет")
+        } else {
+            lessons.forEach { l ->
+                val r = if (l.room.isNotBlank()) " (каб. ${l.room})" else ""
+                sb.append("${l.number}. ${l.subject}$r\n")
             }
+        }
+        val canteen = ScheduleStorage.getCanteenTime(this)
+        if (canteen.isNotBlank()) sb.append("\n🍽️ Столовая: $canteen")
 
-            // Прогресс-бар учебного дня
-            val realLessons = lessons.filter { !it.subject.equals("Кейс", true) }
-            val showProgress = !showTomorrow &&
-                ScheduleStorage.isProgressBarEnabled(ctx) &&
-                !ScheduleStorage.isHomeToday(ctx) &&
-                realLessons.isNotEmpty()
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("schedule", sb.toString().trim()))
+        Toast.makeText(this, "📋 Расписание скопировано", Toast.LENGTH_SHORT).show()
+    }
 
-            if (showProgress) {
-                val firstStart = ScheduleStorage.BELLS[realLessons.first().number]?.first ?: (8 * 60 + 30)
-                val lastEnd = ScheduleStorage.BELLS[realLessons.last().number]?.second ?: (14 * 60 + 40)
-                val pct = (((nowMin - firstStart).toFloat() / (lastEnd - firstStart).coerceAtLeast(1)) * 100)
-                    .toInt().coerceIn(0, 100)
-
-                views.setViewVisibility(R.id.layoutProgress, View.VISIBLE)
-                views.setProgressBar(R.id.pbSchoolDay, 100, pct, false)
-                views.setTextViewText(R.id.tvProgressPct, "$pct%")
-            } else {
-                views.setViewVisibility(R.id.layoutProgress, View.GONE)
-            }
-
-            // Список уроков с цветным выделением текущего урока, прошедших и заменённых кабинетов (!)
-            val ssb = SpannableStringBuilder()
-            if (lessons.isEmpty()) {
-                ssb.append("Уроков нет — нажми ↻ для загрузки из бота")
-                ssb.setSpan(ForegroundColorSpan(Color.parseColor("#9AA5CE")), 0, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else {
-                lessons.forEachIndexed { index, l ->
-                    val range = ScheduleStorage.BELLS[l.number]
-                    val isCurrent = !showTomorrow && range != null && nowMin in range.first until range.second
-                    val isPast = !showTomorrow && range != null && nowMin >= range.second
-                    val isReplaced = ScheduleStorage.isRoomReplaced(l.subject, l.room)
-
-                    val lineStart = ssb.length
-                    val prefix = if (isCurrent) "▶ " else ""
-                    val timeHint = if (range != null) "${ScheduleStorage.formatMinutes(range.first)}  " else ""
-                    ssb.append("$prefix${l.number}. $timeHint${l.subject}")
-
-                    val baseColor = when {
-                        isCurrent -> Color.WHITE
-                        isPast -> Color.parseColor("#6E7690")
-                        else -> Color.parseColor("#E6ECFF")
-                    }
-                    ssb.setSpan(ForegroundColorSpan(baseColor), lineStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (isCurrent) {
-                        ssb.setSpan(StyleSpan(Typeface.BOLD), lineStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-
-                    if (l.room.isNotBlank()) {
-                        val roomStart = ssb.length
-                        ssb.append(if (isReplaced) "  [${l.room}!]" else "  (${l.room})")
-                        val roomColor = when {
-                            isReplaced -> Color.parseColor("#FFB86C")
-                            isPast -> Color.parseColor("#565E78")
-                            else -> theme.accentColor
-                        }
-                        ssb.setSpan(ForegroundColorSpan(roomColor), roomStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        if (isReplaced) {
-                            ssb.setSpan(StyleSpan(Typeface.BOLD), roomStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                    }
-                    if (index < lessons.lastIndex) ssb.append("\n")
-                }
-            }
-            views.setTextViewText(R.id.tvWidgetLessons, ssb)
-            views.setTextViewTextSize(R.id.tvWidgetLessons, TypedValue.COMPLEX_UNIT_SP, ScheduleStorage.getLessonFontSp(ctx))
-
-            // Чек-лист физ-ры строго в дни с очной физкультурой
-            val hasPe = lessons.any {
-                it.subject.lowercase().contains("физ") && !it.subject.lowercase().contains("кейс")
-            }
-            if (hasPe && !ScheduleStorage.isPeCheckedFor(ctx, targetDate)) {
-                views.setViewVisibility(R.id.layoutPeBanner, View.VISIBLE)
-                val peIntent = PendingIntent.getBroadcast(
-                    ctx, 101,
-                    Intent(ctx, ScheduleWidgetProvider::class.java).apply {
-                        action = ACTION_PE_DONE
-                        putExtra("date_key", targetDate)
-                    },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                views.setOnClickPendingIntent(R.id.btnPeYes, peIntent)
-            } else {
-                views.setViewVisibility(R.id.layoutPeBanner, View.GONE)
-            }
-
-            // Секретный блок (только при разблокированном 9037)
-            if (ScheduleStorage.isSecretUnlocked(ctx)) {
-                val sleepLine = computeSleepLine(ctx, if (tomorrowLessons.isNotEmpty()) tomorrowLessons else lessons)
-                if (sleepLine != null) {
-                    views.setViewVisibility(R.id.tvSleepInfo, View.VISIBLE)
-                    views.setTextViewText(R.id.tvSleepInfo, sleepLine)
-                } else {
-                    views.setViewVisibility(R.id.tvSleepInfo, View.GONE)
-                }
-
-                val activeNotes = ScheduleStorage.getSmartNotes(ctx).filter { note ->
-                    note.date == null || note.date == targetDate || note.date == ScheduleStorage.todayKey()
-                }
-                if (activeNotes.isNotEmpty()) {
-                    val notesText = activeNotes.joinToString("\n") { n ->
-                        val prefix = if (n.date == ScheduleStorage.tomorrowKey()) "Завтра: " else ""
-                        "📌 $prefix${n.text}"
-                    }
-                    views.setViewVisibility(R.id.tvSmartNotes, View.VISIBLE)
-                    views.setTextViewText(R.id.tvSmartNotes, notesText)
-                } else {
-                    views.setViewVisibility(R.id.tvSmartNotes, View.GONE)
-                }
-            } else {
-                views.setViewVisibility(R.id.tvSleepInfo, View.GONE)
-                views.setViewVisibility(R.id.tvSmartNotes, View.GONE)
-            }
-
-            manager.updateAppWidget(widgetId, views)
+    private fun showSettingsDialog() {
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(12))
         }
 
-        private fun buildCanteenHeader(canteen: String, showTomorrow: Boolean, nowMin: Int): String {
-            if (canteen.isBlank()) return ""
-            if (!showTomorrow) {
-                val cMin = ScheduleStorage.parseTimeToMinutes(canteen)
-                if (cMin != null && cMin > nowMin && cMin - nowMin <= 120) {
-                    return " • 🍽️ $canteen (через ${cMin - nowMin} м)"
+        val currentTheme = ScheduleStorage.getTheme(this)
+        val btnTheme = Button(this).apply {
+            text = "🎨 Тема виджета: ${currentTheme.title}"
+            setOnClickListener {
+                val themes = WidgetTheme.values()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Выбери тему виджета")
+                    .setItems(themes.map { it.title }.toTypedArray()) { _, which ->
+                        ScheduleStorage.setTheme(this@MainActivity, themes[which])
+                        text = "🎨 Тема виджета: ${themes[which].title}"
+                        ScheduleWidgetProvider.updateAll(this@MainActivity, skipAutoSync = true)
+                    }
+                    .show()
+            }
+        }
+
+        val sizeLabels = arrayOf("Мелкий", "Обычный", "Крупный")
+        val btnFont = Button(this).apply {
+            text = "🔤 Шрифт виджета: ${sizeLabels[ScheduleStorage.getFontSizeMode(this@MainActivity)]}"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Размер шрифта на виджете")
+                    .setItems(sizeLabels) { _, which ->
+                        ScheduleStorage.setFontSizeMode(this@MainActivity, which)
+                        text = "🔤 Шрифт виджета: ${sizeLabels[which]}"
+                        ScheduleWidgetProvider.updateAll(this@MainActivity, skipAutoSync = true)
+                    }
+                    .show()
+            }
+        }
+
+        val swAutoSync = Switch(this).apply {
+            text = "☁️ Авто-обновление из бота (10 мин)"
+            isChecked = ScheduleStorage.isAutoSyncEnabled(this@MainActivity)
+            setPadding(0, dp(10), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                ScheduleStorage.setAutoSyncEnabled(this@MainActivity, checked)
+            }
+        }
+
+        val swHome = Switch(this).apply {
+            text = "🏠 Я сегодня дома (пауза на день)"
+            isChecked = ScheduleStorage.isHomeToday(this@MainActivity)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                ScheduleStorage.setHomeToday(this@MainActivity, checked)
+                refreshUI()
+                ScheduleWidgetProvider.updateAll(this@MainActivity, skipAutoSync = true)
+            }
+        }
+
+        val swProgress = Switch(this).apply {
+            text = "📊 Прогресс-бар дня на виджете"
+            isChecked = ScheduleStorage.isProgressBarEnabled(this@MainActivity)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                ScheduleStorage.setProgressBarEnabled(this@MainActivity, checked)
+                ScheduleWidgetProvider.updateAll(this@MainActivity, skipAutoSync = true)
+            }
+        }
+
+        val swSilent = Switch(this).apply {
+            text = "🔕 Авто-тишина на уроках"
+            isChecked = ScheduleStorage.isAutoSilentEnabled(this@MainActivity)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (checked && !nm.isNotificationPolicyAccessGranted) {
+                    isChecked = false
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    Toast.makeText(this@MainActivity, "Выдай доступ «Не беспокоить»", Toast.LENGTH_LONG).show()
+                } else {
+                    ScheduleStorage.setAutoSilentEnabled(this@MainActivity, checked)
+                    ScheduleWidgetProvider.updateAll(this@MainActivity, skipAutoSync = true)
                 }
             }
-            return " • 🍽️ $canteen"
         }
 
-        private fun computeSleepLine(ctx: Context, upcomingLessons: List<Lesson>): String? {
-            val cal = Calendar.getInstance()
-            val hour = cal.get(Calendar.HOUR_OF_DAY)
-            val nowMin = hour * 60 + cal.get(Calendar.MINUTE)
-            if (hour in 11..21) return null
-
-            val firstReal = upcomingLessons.firstOrNull { !it.subject.equals("Кейс", true) } ?: return null
-            val wakeStr = ScheduleStorage.getWakeTime(ctx, firstReal.number)
-            val wakeMin = ScheduleStorage.parseTimeToMinutes(wakeStr) ?: return null
-
-            val diffMin = if (hour >= 22) (24 * 60 - nowMin) + wakeMin else wakeMin - nowMin
-            if (diffMin <= 0) return null
-
-            return "😴 Сон: ${diffMin / 60} ч ${diffMin % 60} мин (подъём $wakeStr)"
+        val tvVersion = TextView(this).apply {
+            text = if (ScheduleStorage.isSecretUnlocked(this@MainActivity)) "v2.1 • Скрытый режим (открыть)" else "v2.1"
+            setPadding(0, dp(18), 0, dp(4))
+            setTextColor(Color.GRAY)
+            setOnClickListener {
+                if (ScheduleStorage.isSecretUnlocked(this@MainActivity)) {
+                    showSecretMenu()
+                } else {
+                    versionTapCount++
+                    if (versionTapCount >= 5) {
+                        versionTapCount = 0
+                        showPinDialog()
+                    }
+                }
+            }
         }
 
-        private fun scheduleNextTick(ctx: Context) {
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(ctx, ScheduleWidgetProvider::class.java).apply { action = ACTION_TICK }
-            val pi = PendingIntent.getBroadcast(
-                ctx, 202, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val nextTrigger = System.currentTimeMillis() + 60_000L
+        layout.addView(btnTheme)
+        layout.addView(btnFont)
+        layout.addView(swAutoSync)
+        layout.addView(swHome)
+        layout.addView(swProgress)
+        layout.addView(swSilent)
+        layout.addView(tvVersion)
+        scroll.addView(layout)
+
+        AlertDialog.Builder(this)
+            .setTitle("Настройки")
+            .setView(scroll)
+            .setPositiveButton("Готово", null)
+            .show()
+    }
+
+    private fun showPinDialog() {
+        val input = EditText(this).apply { hint = "Пароль" }
+        AlertDialog.Builder(this)
+            .setTitle("Скрытый режим")
+            .setView(input)
+            .setPositiveButton("Войти") { _, _ ->
+                if (input.text.toString().trim() == ScheduleStorage.SECRET_PIN) {
+                    ScheduleStorage.setSecretUnlocked(this, true)
+                    ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+                    showSecretMenu()
+                } else {
+                    Toast.makeText(this, "Неверный пароль", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
+    private fun showSecretMenu() {
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(12))
+        }
+
+        layout.addView(TextView(this).apply {
+            text = "📌 Умная ИИ-заметка"
+            setTypeface(null, Typeface.BOLD)
+        })
+        val etNote = EditText(this).apply { hint = "Напр.: через неделю КР по физике" }
+        val btnSaveNote = Button(this).apply {
+            text = "✨ Запомнить через ИИ"
+            setOnClickListener {
+                val raw = etNote.text.toString().trim()
+                if (raw.isNotEmpty()) sendSmartNoteToWorker(raw)
+            }
+        }
+        layout.addView(etNote)
+        layout.addView(btnSaveNote)
+
+        val notes = ScheduleStorage.getSmartNotes(this)
+        if (notes.isNotEmpty()) {
+            layout.addView(TextView(this).apply {
+                text = "\nАктивные заметки (нажми, чтобы удалить):"
+                setTextColor(Color.GRAY)
+            })
+            for (n in notes) {
+                val tv = TextView(this).apply {
+                    text = "• ${n.text} (${n.date ?: "без даты"})  ✕"
+                    setPadding(0, dp(6), 0, dp(6))
+                    setOnClickListener {
+                        ScheduleStorage.removeSmartNote(this@MainActivity, n.id)
+                        ScheduleWidgetProvider.updateAll(this@MainActivity, skipAutoSync = true)
+                        Toast.makeText(this@MainActivity, "Удалено", Toast.LENGTH_SHORT).show()
+                        visibility = android.view.View.GONE
+                    }
+                }
+                layout.addView(tv)
+            }
+        }
+
+        layout.addView(TextView(this).apply {
+            text = "\n😴 Подъём к урокам (считает сон с 22:00):"
+            setTypeface(null, Typeface.BOLD)
+        })
+        val wakeInputs = mutableMapOf<Int, EditText>()
+        for (i in 1..6) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(TextView(this).apply { text = "К $i-му уроку:  " })
+            val et = EditText(this).apply { setText(ScheduleStorage.getWakeTime(this@MainActivity, i)) }
+            wakeInputs[i] = et
+            row.addView(et)
+            layout.addView(row)
+        }
+
+        scroll.addView(layout)
+        AlertDialog.Builder(this)
+            .setTitle("Секретный режим")
+            .setView(scroll)
+            .setPositiveButton("Сохранить подъёмы") { _, _ ->
+                wakeInputs.forEach { (num, et) ->
+                    ScheduleStorage.setWakeTime(this, num, et.text.toString().trim())
+                }
+                ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+                Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun sendSmartNoteToWorker(text: String) {
+        Toast.makeText(this, "ИИ разбирает заметку...", Toast.LENGTH_SHORT).show()
+        thread {
             try {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC, nextTrigger, pi)
-            } catch (_: SecurityException) {
-                am.set(AlarmManager.RTC, nextTrigger, pi)
+                val conn = URL("${ScheduleStorage.WORKER_URL}/parse-note").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val payload = JSONObject().apply {
+                    put("text", text)
+                    put("today", ScheduleStorage.todayKey())
+                }.toString()
+                conn.outputStream.use { it.write(payload.toByteArray()) }
+
+                val resp = JSONObject(conn.inputStream.bufferedReader().readText())
+                val note = SmartNote(
+                    id = UUID.randomUUID().toString(),
+                    date = if (resp.isNull("date")) null else resp.optString("date"),
+                    subject = if (resp.isNull("subject")) null else resp.optString("subject"),
+                    text = resp.optString("text", text)
+                )
+                ScheduleStorage.addSmartNote(this, note)
+                runOnUiThread {
+                    ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+                    Toast.makeText(this, "✅ Запомнил: ${note.text} (${note.date ?: "без даты"})", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_SHORT).show() }
             }
         }
     }
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        updateAll(context)
+    private fun showCanteenDialog() {
+        val options = arrayOf("13:40 (обычно)", "12:45", "Своё время...", "Без столовой")
+        AlertDialog.Builder(this)
+            .setTitle("Время обеда")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> updateCanteen("13:40")
+                    1 -> updateCanteen("12:45")
+                    2 -> {
+                        val et = EditText(this).apply { hint = "Например 12:30" }
+                        AlertDialog.Builder(this)
+                            .setTitle("Своё время обеда")
+                            .setView(et)
+                            .setPositiveButton("ОК") { _, _ -> updateCanteen(et.text.toString().trim()) }
+                            .show()
+                    }
+                    else -> updateCanteen("")
+                }
+            }
+            .show()
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        when (intent.action) {
-            ACTION_PE_DONE -> {
-                val dateKey = intent.getStringExtra("date_key") ?: return
-                ScheduleStorage.setPeCheckedFor(context, dateKey)
-                updateAll(context, skipAutoSync = true)
-            }
-            ACTION_SYNC -> syncFromCloudAsync(context)
-            ACTION_TICK -> updateAll(context)
+    private fun updateCanteen(value: String) {
+        ScheduleStorage.setCanteenTime(this, value)
+        refreshUI()
+        ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+    }
+
+    private fun showLessonEditor(existing: Lesson?) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
         }
+        val etNum = EditText(this).apply {
+            hint = "Номер урока (1-9)"
+            if (existing != null) setText(existing.number.toString())
+        }
+        val etSubj = EditText(this).apply {
+            hint = "Предмет"
+            if (existing != null) setText(existing.subject)
+        }
+        val etRoom = EditText(this).apply {
+            hint = "Кабинет"
+            if (existing != null) setText(existing.room)
+        }
+        layout.addView(etNum); layout.addView(etSubj); layout.addView(etRoom)
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Добавить урок" else "Редактировать урок")
+            .setView(layout)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val num = etNum.text.toString().toIntOrNull() ?: return@setPositiveButton
+                val subj = etSubj.text.toString().trim()
+                val room = etRoom.text.toString().trim()
+                if (subj.isNotEmpty()) {
+                    val list = ScheduleStorage.getLessons(this, currentDay)
+                        .filterNot { it.number == num || (existing != null && it.number == existing.number) }
+                        .toMutableList()
+                    list.add(Lesson(num, subj, room))
+                    ScheduleStorage.saveLessons(this, currentDay, list)
+                    refreshUI()
+                    ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+
+        if (existing != null) {
+            builder.setNeutralButton("Удалить") { _, _ ->
+                val updated = ScheduleStorage.getLessons(this, currentDay).filterNot { it.number == existing.number }
+                ScheduleStorage.saveLessons(this, currentDay, updated)
+                refreshUI()
+                ScheduleWidgetProvider.updateAll(this, skipAutoSync = true)
+            }
+        }
+        builder.show()
     }
 }
