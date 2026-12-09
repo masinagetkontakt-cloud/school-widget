@@ -23,7 +23,7 @@ enum class WidgetTheme(
     VIOLET("violet", "Фиолетовая", "widget_bg_violet", Color.parseColor("#E61E1633"), Color.parseColor("#BB9AF7"));
 
     companion object {
-        fun fromKey(key: String?): WidgetTheme = values().firstOrNull { it.key == key } ?: BLUE
+        fun fromKey(key: String?): WidgetTheme = values().firstOrNull { it.key == key } ?: GLASS
     }
 }
 
@@ -137,7 +137,7 @@ object ScheduleStorage {
     fun setCanteenTime(ctx: Context, time: String) = prefs(ctx).edit().putString("canteen_time", time).apply()
 
     // Тема и шрифт виджета
-    fun getTheme(ctx: Context): WidgetTheme = WidgetTheme.fromKey(prefs(ctx).getString("widget_theme", "blue"))
+    fun getTheme(ctx: Context): WidgetTheme = WidgetTheme.fromKey(prefs(ctx).getString("widget_theme", "glass"))
     fun setTheme(ctx: Context, theme: WidgetTheme) = prefs(ctx).edit().putString("widget_theme", theme.key).apply()
 
     // 0 = мелкий (12sp), 1 = обычный (13.5sp), 2 = крупный (15sp)
