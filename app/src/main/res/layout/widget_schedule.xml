@@ -1,25 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#DD141824"
+    android:background="@drawable/widget_bg"
     android:orientation="vertical"
     android:padding="12dp">
 
-    <TextView
-        android:id="@+id/tvWidgetHeader"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Сегодня • 🍽️ 13:40"
-        android:textColor="#7AA2F7"
-        android:textSize="14sp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvWidgetHeader"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Сегодня • 🍽️ 13:40"
+            android:textColor="#7AA2F7"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnWidgetSync"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="8dp"
+            android:paddingTop="2dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="2dp"
+            android:text="↻"
+            android:textColor="#A9B1D6"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvWidgetStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:textColor="#9ECE6A"
+        android:textSize="12sp"
         android:textStyle="bold" />
 
     <LinearLayout
         android:id="@+id/layoutProgress"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="5dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
@@ -28,7 +59,7 @@
             android:id="@+id/pbSchoolDay"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="0dp"
-            android:layout_height="6dp"
+            android:layout_height="5dp"
             android:layout_weight="1"
             android:max="100"
             android:progress="0" />
@@ -37,7 +68,7 @@
             android:id="@+id/tvProgressPct"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="6dp"
             android:text="0%"
             android:textColor="#9AA5CE"
             android:textSize="11sp" />
@@ -47,17 +78,17 @@
         android:id="@+id/tvWidgetLessons"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="7dp"
         android:lineSpacingExtra="3dp"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp" />
+        android:textColor="#E6ECFF"
+        android:textSize="13.5sp" />
 
     <LinearLayout
         android:id="@+id/layoutPeBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="#2A324B"
+        android:layout_marginTop="7dp"
+        android:background="#332A324B"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="6dp"
@@ -77,9 +108,9 @@
             android:layout_height="wrap_content"
             android:background="#9ECE6A"
             android:paddingLeft="10dp"
-            android:paddingTop="3dp"
+            android:paddingTop="2dp"
             android:paddingRight="10dp"
-            android:paddingBottom="3dp"
+            android:paddingBottom="2dp"
             android:text="Да"
             android:textColor="#12151F"
             android:textSize="12sp"
